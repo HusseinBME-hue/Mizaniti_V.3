@@ -1,0 +1,59 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Unzip project
+        run: unzip -oq mizaniti-app-fixed.zip
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Build web app
+        run: |
+          npm ci
+          npm run build
+
+      - name: Create Android project
+        run: |
+          # Keep the custom manifest and strings, then generate a full Gradle project
+          mkdir -p /tmp/keep
+          cp android/app/src/main/AndroidManifest.xml android/app/src/main/res/values/strings.xml /tmp/keep/
+          rm -rf android
+          npx cap add android
+          cp /tmp/keep/AndroidManifest.xml android/app/src/main/
+          cp /tmp/keep/strings.xml android/app/src/main/res/values/
+          # Avoids a known duplicate-file error with the SQLite plugin
+          printf "\nandroid {\n    packagingOptions {\n        resources.excludes.add('build-data.properties')\n    }\n}\n" >> android/app/build.gradle
+          npx cap sync android
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mizaniti-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
